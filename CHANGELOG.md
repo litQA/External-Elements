@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.x-1.0.1.26-beta
+
+### Bugfixes
+
+- The plugin failed to load on MCreator 2026.3, because the diagnostic added in the previous build called a data
+  list method whose return type changed between releases. It now reads the same cache in every release.
+
 ## 2026.x-1.0.1.25-beta
 
 ### Changes
