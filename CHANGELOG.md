@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.x-1.0.1.19-beta
+## 2026.x-1.0.1.23-beta
 
 ### New Content
 
@@ -21,7 +21,9 @@
 
 ### Fixes
 
-Fixed 1 bug(s).
+Fixed 2 bug(s).
 
+- MCreator loaded the plugin only when its build number matched exactly, so other builds of
+  2026.1, 2026.2 and 2026.3 ignored it entirely.
 - Procedures that referenced an external block, item or enchantment did not build, because the generated java
   expression did not match the Minecraft version of the workspace.

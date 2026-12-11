@@ -1,14 +1,15 @@
 {
   "id": "external_elements",
   "supportedversions": [
-    202600114619,
-    202600399999
+    2026001,
+    2026002,
+    2026003
   ],
   "weight": 0,
   "javaplugin": "net.litqa.externalelements.ExternalElementsPlugin",
   "info": {
     "name": "External Elements",
-    "version": "2026.x-1.0.1.19-beta",
+    "version": "2026.x-1.0.1.23-beta",
     "description": "Manage blocks, items, enchantments and biomes that live outside the workspace and offer them in the MCreator selectors of every workspace.",
     "author": "LitQA, LinLing",
     "credits": "Special thanks to Lin Ling for her sweet help on this project.",
