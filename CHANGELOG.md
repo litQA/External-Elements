@@ -1,0 +1,27 @@
+# Changelog
+
+## 2026.x-1.0.1.18-beta
+
+### New Content
+
+- Per-generator registry names: an element carries a table of rows, each naming a generator
+  (`neoforge-1.21.8`, `datapack-1.14.x`, ...) with the registry name to use there. The table lives in the
+  collapsible *Advanced settings* section with *Add row*, *Add current version* and *Remove row*.
+- Data pack generators fall back to the `neoforge`, `forge` and `fabric` row of the same Minecraft version, then to
+  any row of that version, so a single data pack row is rarely needed.
+- A row keyed with `x` as patch version (`neoforge-1.21.x`) covers every patch release of that minor version.
+
+### Changes
+
+- Elements are identified by an internal random id, so renaming the registry name keeps the references of a
+  workspace intact and two elements may share one registry name.
+- The java expression of an external element is derived from the Minecraft version and loader of the workspace
+  instead of being typed by hand; a version row only needs a registry name.
+- The library file is written as format 3, and files of earlier builds are migrated on load.
+
+### Fixes
+
+Fixed 1 bug(s).
+
+- Procedures that referenced an external block, item or enchantment did not build, because the generated java
+  expression did not match the Minecraft version of the workspace.

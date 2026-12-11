@@ -1,0 +1,48 @@
+# External Elements
+
+A MCreator plugin that keeps a workspace independent library of blocks, items, enchantments and biomes that are
+defined by other mods and data packs. The library is shared by every workspace of the same MCreator installation,
+so an element has to be described once: display name, registry name, icon and, when the registry name changes
+between loader versions, one row per generator.
+
+## Supported versions
+
+| Plugin branch | MCreator | Java |
+|---|---|---|
+| `2026.x` | 2026.1 – 2026.3 | 21 (toolchain), 25 at runtime |
+
+The plugin reads the MCreator API at build time only; it is not bundled.
+
+## Installation
+
+1. Build the plugin (see below) or take a released ZIP.
+2. Copy `external_elements-2026.x.zip` into the `plugins` directory of the MCreator installation.
+3. Start MCreator; the *External Elements* menu appears in the main menu bar.
+
+## Building
+
+The MCreator API is not part of this repository, so the build needs a path to an installation:
+
+```bash
+gradle jar \
+  -PmcreatorApiJar=/path/to/mcreator/mcreator.jar \
+  -PmcreatorLibDir=/path/to/mcreator/lib
+```
+
+`MCREATOR_API_JAR` and `MCREATOR_LIB_DIR` are read when the properties are omitted. The result is
+`build/libs/external_elements-<mcreator version>.zip` with `plugin.json`, the classes, the resources and
+`LICENSE` at the archive root.
+
+## Configuration
+
+The plugin stores its library in a single JSON file under the MCreator user folder
+(`<user folder>/.litqa/external_elements/library.json`, format 3). The file is created on first save and earlier
+formats are migrated on load. Icons are embedded in that file as base64 encoded images, so the folder holds no
+other files.
+
+The plugin does not use the network. It writes only inside its own user folder and reads nothing outside the
+MCreator installation.
+
+## License
+
+CC BY-NC 4.0, see `LICENSE`. The source is this repository; the plugin does not bundle third-party libraries.

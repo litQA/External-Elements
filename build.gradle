@@ -1,0 +1,49 @@
+plugins {
+    id 'java'
+}
+
+// The MCreator API is not part of this repository: point the build at an installation instead so the script
+// stays redistributable.
+def apiJar = project.findProperty('mcreatorApiJar') ?: System.getenv('MCREATOR_API_JAR')
+def libDir = project.findProperty('mcreatorLibDir') ?: System.getenv('MCREATOR_LIB_DIR')
+
+if (!apiJar || !libDir) {
+    throw new GradleException('Pass -PmcreatorApiJar=<core jar> -PmcreatorLibDir=<lib dir>, ' +
+            'or set MCREATOR_API_JAR and MCREATOR_LIB_DIR.')
+}
+
+def apiJarFile = file(apiJar)
+def libDirFile = file(libDir)
+if (!apiJarFile.isFile()) {
+    throw new GradleException("MCreator core jar not found: ${apiJarFile}")
+}
+if (!libDirFile.isDirectory()) {
+    throw new GradleException("MCreator lib directory not found: ${libDirFile}")
+}
+
+group = 'net.litqa.externalelements'
+version = '2026.x-1.0.1.18-beta'
+
+def pluginId = 'external_elements'
+def mcreatorVersion = '2026.x'
+
+java {
+    toolchain {
+        // MCreator 2026.1 ships Java 21, so the bytecode has to stay readable by it.
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+dependencies {
+    compileOnly files(apiJarFile)
+    compileOnly fileTree(dir: libDirFile, include: ['**/*.jar'])
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.jar {
+    archiveFileName = "${pluginId}-${mcreatorVersion}.zip"
+    from('LICENSE')
+}
