@@ -53,7 +53,7 @@ public final class ElementIcons {
     private static final int MAX_SOURCE = 4096;
 
     private static final String CUSTOM_PREFIX = "litqa_icon_";
-    private static final int CACHE_LIMIT = 128;
+    private static final int CACHE_LIMIT = 2048;
 
     /**
      * Offered in one filter of the file dialog; the dialog keeps the last filter of a list, so all of them have to

@@ -140,6 +140,7 @@ public final class JarImportDialog extends JDialog {
             }
         });
         table.getColumnModel().getColumn(5).setCellEditor(new DefaultCellEditor(actions));
+        installActionHeader(table, tableModel);
 
         JPanel tablePanel = new JPanel(new BorderLayout(0, 6));
         tablePanel.add(new JScrollPane(table), BorderLayout.CENTER);
@@ -184,6 +185,32 @@ public final class JarImportDialog extends JDialog {
         repaint();
     }
 
+    /**
+     * Makes the action header a dropdown that applies one action to every row, instead of setting rows one by one.
+     */
+    private void installActionHeader(JTable table, ImportModel model) {
+        javax.swing.table.JTableHeader header = table.getTableHeader();
+        table.getColumnModel().getColumn(5)
+                .setHeaderValue(L10N.t("plugin.external_elements.import.column.action") + " \u25be");
+        header.setToolTipText(L10N.t("plugin.external_elements.import.action.headerHint"));
+        header.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mousePressed(java.awt.event.MouseEvent event) {
+                int column = header.columnAtPoint(event.getPoint());
+                if (column != 5) {
+                    return;
+                }
+                javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+                for (Action action : Action.values()) {
+                    javax.swing.JMenuItem item = new javax.swing.JMenuItem(action.label());
+                    item.addActionListener(chosen -> model.applyActionToAll(action));
+                    menu.add(item);
+                }
+                menu.show(header, event.getX(), event.getY() + 4);
+            }
+        });
+    }
+
     private void apply(ImportModel model) {
         Library library = Library.get();
         int imported = 0;
@@ -194,7 +221,9 @@ public final class JarImportDialog extends JDialog {
                 continue;
             }
             String displayName = defaultDisplayName(row.candidate);
-            switch (row.action) {
+            // An element that is not in the library yet cannot be updated, so every action but skip creates it.
+            Action action = row.existing == null && row.action != Action.SKIP ? Action.CREATE : row.action;
+            switch (action) {
                 case CREATE -> {
                     library.upsert(new ExternalEntry(library.newId(), type, row.candidate.registryName(), displayName,
                             row.candidate.icon(), row.candidate.englishName(),
@@ -315,6 +344,14 @@ public final class JarImportDialog extends JDialog {
 
         private void selectAll(boolean value) {
             rows.forEach(row -> row.selected = value);
+            fireTableDataChanged();
+        }
+
+        /**
+         * Sets the action of every row at once, which is what the dropdown in the action header does.
+         */
+        private void applyActionToAll(Action action) {
+            rows.forEach(row -> row.action = action);
             fireTableDataChanged();
         }
 

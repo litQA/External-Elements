@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026.0-1.2.2.1-beta
+
+### Additions
+
+- The element list of a type opens behind a progress window. The icons of the type are prepared on a worker thread
+  while the window shows what it is doing, so a library with many elements no longer freezes the main window.
+- Tiles carry a check box. Shift clicking a check box selects the range up to the tile that was clicked last, and the
+  new *Delete checked* button removes every selected element after one confirmation.
+- The *Action* column of the jar import preview has a drop down in its header that sets the action of every row at once.
+
+### Changes
+
+- The version of the plugin is written as `2026.0-…` and the archive is named `external_elements-2026.zip`, because the
+  line covers the 2026.0 to 2026.3 release and a `2026.x` archive name would collide with a future minor release.
+
+### Bugfixes
+
+- A model that references a texture of the game itself, such as a pumpkin slab that reuses the pumpkin textures, lost
+  those faces and showed only a fragment of its geometry. Textures under `minecraft:` are now read from the installed
+  game first, then from the texture set MCreator ships, and only then from the data list sprite of that entry.
+
 ## 2026.x-1.2.1.9-beta
 
 ### Changes

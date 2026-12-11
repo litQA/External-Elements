@@ -647,6 +647,14 @@ final class ModelRenderer {
         String path = colon < 0 ? id : id.substring(colon + 1);
         JarEntry entry = entries.get("assets/" + owner + "/textures/" + path + ".png");
         if (entry == null) {
+            // A face painted with a texture of the game itself is not in the jar, so it comes from the game.
+            if (colon < 0 || "minecraft".equals(owner)) {
+                BufferedImage vanilla = VanillaTextures.get(path);
+                if (vanilla != null) {
+                    cache.put(reference, vanilla);
+                }
+                return vanilla;
+            }
             return null;
         }
         try (InputStream input = jar.getInputStream(entry)) {

@@ -184,17 +184,34 @@ public final class JarScanner {
             }
         }
         for (String texture : resolveTextures(jar, entries, type, modId, path)) {
-            JarEntry entry = entries.get(texture);
-            if (entry == null) {
-                continue;
-            }
             try {
-                return ElementIcons.encode(readEntry(jar, entry));
+                BufferedImage image = readTexture(jar, entries, texture, modId);
+                if (image != null) {
+                    return ElementIcons.encode(image);
+                }
             } catch (IOException | RuntimeException exception) {
                 LOG.debug("Texture {} of {} could not be turned into an icon", texture, modId, exception);
             }
         }
         return null;
+    }
+
+    /**
+     * Reads one texture by its qualified id, taking the ones of the game from the installation instead of the jar.
+     */
+    private static BufferedImage readTexture(JarFile jar, Map<String, JarEntry> entries, String texture, String modId)
+            throws IOException {
+        int colon = texture.indexOf(':');
+        String owner = colon < 0 ? modId : texture.substring(0, colon);
+        String path = colon < 0 ? texture : texture.substring(colon + 1);
+        if ("minecraft".equals(owner)) {
+            return VanillaTextures.get(path);
+        }
+        JarEntry entry = entries.get("assets/" + owner + "/textures/" + path + ".png");
+        if (entry == null) {
+            return null;
+        }
+        return javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(readEntry(jar, entry)));
     }
 
     /**
@@ -241,23 +258,28 @@ public final class JarScanner {
             }
             Matcher texturesInModel = Pattern.compile("\"([a-z0-9_.-]+)\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
             while (texturesInModel.find()) {
-                String value = texturesInModel.group(2).trim();
-                String textureKey = stripNamespace(value, modId);
-                if (textureKey.startsWith("item/") || textureKey.startsWith("block/")) {
-                    textures.add("assets/" + modId + "/textures/" + textureKey + ".png");
+                String qualified = qualify(texturesInModel.group(2).trim(), modId);
+                String texturePath = stripNamespace(qualified, modId);
+                if (texturePath.startsWith("item/") || texturePath.startsWith("block/")) {
+                    textures.add(qualified);
                 }
             }
         }
         // A block item usually points at the block texture under textures/block, so fall back to it after the
         // item textures did not exist.
         if (type == EntryType.ITEM) {
-            textures.add("assets/" + modId + "/textures/item/" + path + ".png");
-            textures.add("assets/" + modId + "/textures/block/" + path + ".png");
+            textures.add(modId + ":item/" + path);
+            textures.add(modId + ":block/" + path);
         } else {
-            textures.add("assets/" + modId + "/textures/block/" + path + ".png");
-            textures.add("assets/" + modId + "/textures/block/" + path + "_top.png");
+            textures.add(modId + ":block/" + path);
+            textures.add(modId + ":block/" + path + "_top");
         }
         return textures;
+    }
+
+    /** Gives a texture reference without a namespace the namespace of the mod, as the game does. */
+    private static String qualify(String value, String modId) {
+        return value.indexOf(':') < 0 ? modId + ":" + value : value;
     }
 
     private static String stripNamespace(String value, String modId) {

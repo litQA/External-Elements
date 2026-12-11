@@ -22,10 +22,10 @@ if (!libDirFile.isDirectory()) {
 }
 
 group = 'net.litqa.externalelements'
-version = '2026.x-1.2.1.9-beta'
+version = '2026.0-1.2.2.1-beta'
 
 def pluginId = 'external_elements'
-def mcreatorVersion = '2026.x'
+def mcreatorVersion = '2026'
 
 java {
     toolchain {

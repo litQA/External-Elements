@@ -15,6 +15,7 @@ import org.apache.logging.log4j.Logger;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -24,6 +25,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.SwingWorker;
 import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
@@ -52,6 +54,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,6 +68,7 @@ public final class LibraryDialog extends MCreatorDialog {
 
     private static final Logger LOG = LogManager.getLogger("External Elements");
     private static final Map<String, LibraryDialog> OPEN_DIALOGS = new HashMap<>();
+    private static final Set<String> OPENING = new HashSet<>();
     private static final int TILE_GAP = 8;
     private static final int TILE_MIN_WIDTH = 140;
     private static final int MAX_COLUMNS = 3;
@@ -85,6 +89,9 @@ public final class LibraryDialog extends MCreatorDialog {
     private final JButton saveButton = new JButton(L10N.t("plugin.external_elements.button.save"));
     private final JButton deleteButton = new JButton(L10N.t("plugin.external_elements.button.delete"));
     private final JButton importButton = new JButton(L10N.t("plugin.external_elements.button.importJar"));
+    private final JButton deleteCheckedButton = new JButton();
+    private final Set<String> checked = new LinkedHashSet<>();
+    private int anchorIndex = -1;
     private final JButton advancedToggle = new JButton();
     private final VersionTableModel versionModel = new VersionTableModel();
     private final JTable versionTable = new JTable(versionModel);
@@ -104,13 +111,52 @@ public final class LibraryDialog extends MCreatorDialog {
             existing.requestFocus();
             return;
         }
-        LibraryDialog dialog = new LibraryDialog(mcreator, type);
-        OPEN_DIALOGS.put(key, dialog);
-        try {
-            dialog.setVisible(true);
-        } finally {
-            OPEN_DIALOGS.remove(key);
+        if (!OPENING.add(key)) {
+            return;
         }
+        // Reading the library and decoding every icon takes a moment with many elements, so it runs behind a progress
+        // window instead of freezing the workspace.
+        ProgressWindow progress = new ProgressWindow(mcreator, L10N.t(type.titleTranslationKey()));
+        progress.append(L10N.t("plugin.external_elements.progress.loading"));
+        progress.setVisible(true);
+        new SwingWorker<List<ExternalEntry>, String>() {
+            @Override
+            protected List<ExternalEntry> doInBackground() {
+                Library.get().reload();
+                List<ExternalEntry> entries = Library.get().entries(type);
+                publish(L10N.t("plugin.external_elements.progress.icons", String.valueOf(entries.size())));
+                for (ExternalEntry entry : entries) {
+                    ElementIcons.forEntry(entry);
+                }
+                return entries;
+            }
+
+            @Override
+            protected void process(List<String> lines) {
+                progress.appendAll(lines);
+            }
+
+            @Override
+            protected void done() {
+                List<ExternalEntry> entries;
+                try {
+                    entries = get();
+                } catch (Exception exception) {
+                    LOG.warn("The external element library could not be prepared", exception);
+                    entries = Library.get().entries(type);
+                }
+                progress.append(L10N.t("plugin.external_elements.progress.ready", String.valueOf(entries.size())));
+                progress.close();
+                OPENING.remove(key);
+                LibraryDialog dialog = new LibraryDialog(mcreator, type);
+                OPEN_DIALOGS.put(key, dialog);
+                try {
+                    dialog.setVisible(true);
+                } finally {
+                    OPEN_DIALOGS.remove(key);
+                }
+            }
+        }.execute();
     }
 
     private LibraryDialog(MCreator mcreator, EntryType type) {
@@ -217,9 +263,14 @@ public final class LibraryDialog extends MCreatorDialog {
         importButton.setToolTipText(L10N.t("plugin.external_elements.import.hint"));
         importButton.setEnabled(currentGeneratorName() != null);
         importButton.addActionListener(event -> importFromJar());
+        deleteCheckedButton.setFocusable(false);
+        deleteCheckedButton.addActionListener(event -> deleteChecked());
+        deleteCheckedButton.setVisible(false);
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         actionRow.setOpaque(false);
         actionRow.add(importButton);
+        actionRow.add(javax.swing.Box.createHorizontalStrut(6));
+        actionRow.add(deleteCheckedButton);
         top.add(actionRow, BorderLayout.SOUTH);
 
         left.add(top, BorderLayout.NORTH);
@@ -429,6 +480,12 @@ public final class LibraryDialog extends MCreatorDialog {
      */
     private void rebuildTiles(String selectId) {
         String query = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+        List<ExternalEntry> entries = Library.get().entries(type);
+        Set<String> known = new HashSet<>();
+        for (ExternalEntry entry : entries) {
+            known.add(entry.id());
+        }
+        checked.retainAll(known);
         tiles.clear();
         tilePanel.removeAll();
 
@@ -437,7 +494,7 @@ public final class LibraryDialog extends MCreatorDialog {
         tilePanel.add(addTile);
 
         int matches = 0;
-        for (ExternalEntry entry : Library.get().entries(type)) {
+        for (ExternalEntry entry : entries) {
             if (!matches(entry, query)) {
                 continue;
             }
@@ -460,8 +517,54 @@ public final class LibraryDialog extends MCreatorDialog {
         }
         selectTile(target);
         updateColumns();
+        refreshDeleteChecked();
         tilePanel.revalidate();
         tilePanel.repaint();
+    }
+
+    private void refreshDeleteChecked() {
+        int count = checked.size();
+        deleteCheckedButton.setVisible(count > 0);
+        deleteCheckedButton.setText(count == 0
+                ? L10N.t("plugin.external_elements.button.deleteChecked")
+                : L10N.t("plugin.external_elements.button.deleteCheckedCount", String.valueOf(count)));
+    }
+
+    /**
+     * Removes every tile that was ticked, after one confirmation for the whole selection.
+     */
+    private void deleteChecked() {
+        if (checked.isEmpty()) {
+            return;
+        }
+        int choice = JOptionPane.showConfirmDialog(this,
+                L10N.t("plugin.external_elements.confirm.deleteChecked", String.valueOf(checked.size())),
+                L10N.t("plugin.external_elements.confirm.title"), JOptionPane.YES_NO_OPTION);
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
+        Library library = Library.get();
+        int removed = 0;
+        for (String id : new ArrayList<>(checked)) {
+            if (library.removeById(id)) {
+                removed++;
+            }
+        }
+        checked.clear();
+        anchorIndex = -1;
+        try {
+            library.save();
+        } catch (IOException exception) {
+            LOG.error("Failed to write the external element library", exception);
+            setStatus(L10N.t("plugin.external_elements.error.write"), true);
+            return;
+        }
+        Injection.refresh();
+        if (editingId != null && library.findById(editingId) == null) {
+            startNewEntry();
+        }
+        rebuildTiles(null);
+        setStatus(L10N.t("plugin.external_elements.status.deletedMany", String.valueOf(removed)), false);
     }
 
     private static boolean matches(ExternalEntry entry, String query) {
@@ -707,7 +810,9 @@ public final class LibraryDialog extends MCreatorDialog {
 
         private final ExternalEntry entry;
         private final JLabel nameLabel = new JLabel();
+        private final JCheckBox check = new JCheckBox();
         private boolean selected;
+        private boolean syncing;
 
         private Tile(ExternalEntry entry) {
             this.entry = entry;
@@ -731,6 +836,14 @@ public final class LibraryDialog extends MCreatorDialog {
                 nameLabel.setFont(nameLabel.getFont().deriveFont(Font.PLAIN));
                 add(nameLabel, BorderLayout.CENTER);
                 setToolTipText(entry.registryName());
+
+                check.setOpaque(false);
+                check.setFocusable(false);
+                check.setToolTipText(L10N.t("plugin.external_elements.hint.checkToDelete"));
+                check.setSelected(checked.contains(entry.id()));
+                check.addActionListener(event -> toggleChecked(
+                        (event.getModifiers() & java.awt.event.ActionEvent.SHIFT_MASK) != 0));
+                add(check, BorderLayout.EAST);
             }
 
             MouseAdapter mouse = new MouseAdapter() {
@@ -790,6 +903,50 @@ public final class LibraryDialog extends MCreatorDialog {
             setBorder(tileBorder(value ? accentColor() : idleColor()));
             setOpaque(value);
             repaint();
+        }
+
+        /**
+         * Marks this tile and, with shift pressed, everything between it and the last tile that was checked.
+         */
+        private void toggleChecked(boolean range) {
+            if (entry == null || syncing) {
+                return;
+            }
+            int index = tiles.indexOf(this);
+            if (range && anchorIndex >= 0 && index >= 0 && anchorIndex != index) {
+                boolean value = check.isSelected();
+                int from = Math.min(anchorIndex, index);
+                int to = Math.max(anchorIndex, index);
+                for (int i = from; i <= to; i++) {
+                    ExternalEntry ranged = tiles.get(i).entry;
+                    if (ranged == null) {
+                        continue;
+                    }
+                    if (value) {
+                        checked.add(ranged.id());
+                    } else {
+                        checked.remove(ranged.id());
+                    }
+                    tiles.get(i).syncCheck();
+                }
+            } else {
+                if (check.isSelected()) {
+                    checked.add(entry.id());
+                } else {
+                    checked.remove(entry.id());
+                }
+                anchorIndex = index;
+            }
+            refreshDeleteChecked();
+        }
+
+        private void syncCheck() {
+            if (entry == null) {
+                return;
+            }
+            syncing = true;
+            check.setSelected(checked.contains(entry.id()));
+            syncing = false;
         }
     }
 
