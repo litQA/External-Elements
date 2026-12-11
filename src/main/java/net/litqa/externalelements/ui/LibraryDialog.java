@@ -255,9 +255,8 @@ public final class LibraryDialog extends MCreatorDialog {
         versionTable.setRowHeight(24);
         versionTable.getTableHeader().setReorderingAllowed(false);
         versionTable.setFillsViewportHeight(true);
-        versionTable.getColumnModel().getColumn(0).setPreferredWidth(150);
-        versionTable.getColumnModel().getColumn(1).setPreferredWidth(190);
-        versionTable.getColumnModel().getColumn(2).setPreferredWidth(240);
+        versionTable.getColumnModel().getColumn(0).setPreferredWidth(170);
+        versionTable.getColumnModel().getColumn(1).setPreferredWidth(280);
 
         JScrollPane scroll = new JScrollPane(versionTable);
         scroll.setPreferredSize(new Dimension(560, 120));
