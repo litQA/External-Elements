@@ -22,7 +22,7 @@ if (!libDirFile.isDirectory()) {
 }
 
 group = 'net.litqa.externalelements'
-version = '2026.0-1.2.2.1-beta'
+version = '2026.0-1.2.2.71-beta'
 
 def pluginId = 'external_elements'
 def mcreatorVersion = '2026'

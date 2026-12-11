@@ -39,11 +39,6 @@ public final class ExternalElementsPlugin extends JavaPlugin {
             } catch (RuntimeException exception) {
                 LOG.error("Failed to apply the external element library to this workspace", exception);
             }
-            try {
-                MappingProbe.run(event.getMCreator().getWorkspace());
-            } catch (RuntimeException exception) {
-                LOG.warn("Mapping probe failed", exception);
-            }
             installMenu(event.getMCreator());
         });
 
