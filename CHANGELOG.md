@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.x-1.0.1.25-beta
+
+### Changes
+
+- Added a diagnostic startup log line for every external block and item: what MCreator itself resolves for the
+  Java column, the registry column, and whether the entry is in the data list. This separates "wrong registry
+  name" from "wrong mapping" without reading generated sources.
+
 ## 2026.x-1.0.1.24-beta
 
 ### New Content
