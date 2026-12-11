@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.x-1.0.1.18-beta
+## 2026.x-1.0.1.19-beta
 
 ### New Content
 
@@ -15,8 +15,8 @@
 
 - Elements are identified by an internal random id, so renaming the registry name keeps the references of a
   workspace intact and two elements may share one registry name.
-- The java expression of an external element is derived from the Minecraft version and loader of the workspace
-  instead of being typed by hand; a version row only needs a registry name.
+- The advanced table lists the generator and the registry name only; the java expression of an external element
+  is derived from the Minecraft version and loader of the workspace instead of being typed by hand.
 - The library file is written as format 3, and files of earlier builds are migrated on load.
 
 ### Fixes

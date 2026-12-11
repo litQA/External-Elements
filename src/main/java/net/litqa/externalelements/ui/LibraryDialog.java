@@ -603,7 +603,7 @@ public final class LibraryDialog extends MCreatorDialog {
      */
     private static final class VersionTableModel extends AbstractTableModel {
 
-        private static final String[] COLUMNS = {"loader-mcVersion", "registry name", "java"};
+        private static final String[] COLUMNS = {"generator", "registry name"};
 
         private final List<VersionRow> rows = new ArrayList<>();
 
@@ -652,8 +652,7 @@ public final class LibraryDialog extends MCreatorDialog {
             VersionRow row = rows.get(rowIndex);
             return switch (columnIndex) {
                 case 0 -> row.key();
-                case 1 -> row.registryName();
-                default -> row.javaCode() == null ? "" : row.javaCode();
+                default -> row.registryName();
             };
         }
 
@@ -663,8 +662,7 @@ public final class LibraryDialog extends MCreatorDialog {
             String text = value == null ? "" : value.toString();
             rows.set(rowIndex, switch (columnIndex) {
                 case 0 -> new VersionRow(text, row.registryName(), row.javaCode());
-                case 1 -> new VersionRow(row.key(), text, row.javaCode());
-                default -> new VersionRow(row.key(), row.registryName(), text);
+                default -> new VersionRow(row.key(), text, row.javaCode());
             });
             fireTableRowsUpdated(rowIndex, rowIndex);
         }
