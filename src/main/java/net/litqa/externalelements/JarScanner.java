@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.awt.image.BufferedImage;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,13 +91,14 @@ public final class JarScanner {
                     : "Read en_us.json: " + lang.size() + " keys");
 
             Map<EntryType, TreeSet<String>> paths = collectPaths(entries, modId);
+            Map<String, BufferedImage> textures = new HashMap<>();
             List<Candidate> candidates = new ArrayList<>();
             for (EntryType type : EntryType.values()) {
                 TreeSet<String> found = paths.getOrDefault(type, new TreeSet<>());
                 List<Candidate> list = new ArrayList<>();
                 for (String path : found) {
                     Candidate candidate = new Candidate(type, modId + ":" + path, englishName(lang, type, modId, path),
-                            readIcon(file, entries, type, modId, path));
+                            readIcon(file, entries, type, modId, path, textures));
                     list.add(candidate);
                     candidates.add(candidate);
                 }
@@ -168,7 +170,19 @@ public final class JarScanner {
     }
 
     private static String readIcon(JarFile jar, Map<String, JarEntry> entries, EntryType type, String modId,
-                                   String path) {
+                                   String path, Map<String, BufferedImage> textures) {
+        if (type == EntryType.BLOCK || type == EntryType.ITEM) {
+            try {
+                BufferedImage rendered = type == EntryType.BLOCK
+                        ? ModelRenderer.renderBlock(jar, entries, modId, path, textures)
+                        : ModelRenderer.renderItem(jar, entries, modId, path, textures);
+                if (rendered != null) {
+                    return ElementIcons.encode(rendered);
+                }
+            } catch (IOException | RuntimeException exception) {
+                LOG.debug("The model of {} could not be rendered", path, exception);
+            }
+        }
         for (String texture : resolveTextures(jar, entries, type, modId, path)) {
             JarEntry entry = entries.get(texture);
             if (entry == null) {
@@ -261,7 +275,7 @@ public final class JarScanner {
             if (text != null) {
                 Matcher matcher = TOML_MODID.matcher(text);
                 if (matcher.find()) {
-                    return matcher.group(1).trim();
+                    return unescape(matcher.group(1).trim());
                 }
             }
         }
@@ -269,7 +283,7 @@ public final class JarScanner {
         if (fabric != null) {
             Matcher matcher = JSON_MODID.matcher(fabric);
             if (matcher.find()) {
-                return matcher.group(1).trim();
+                return unescape(matcher.group(1).trim());
             }
         }
         return null;
@@ -281,7 +295,7 @@ public final class JarScanner {
             if (text != null) {
                 Matcher matcher = TOML_DISPLAY.matcher(text);
                 if (matcher.find()) {
-                    return matcher.group(1).trim();
+                    return unescape(matcher.group(1).trim());
                 }
             }
         }
@@ -289,7 +303,7 @@ public final class JarScanner {
         if (fabric != null) {
             Matcher matcher = JSON_NAME.matcher(fabric);
             if (matcher.find()) {
-                return matcher.group(1).trim();
+                return unescape(matcher.group(1).trim());
             }
         }
         return null;
@@ -330,8 +344,50 @@ public final class JarScanner {
         return dash > 0 ? fileName.substring(0, dash) : fileName;
     }
 
+    /**
+     * Resolves the escapes of TOML and JSON strings, including {@code \\uXXXX} code points.
+     *
+     * <p>Descriptors spell non Latin names with escapes, so a mod called {@code \u597D\u4E86} has to be decoded before
+     * it reaches a label.
+     */
     private static String unescape(String value) {
-        return value.replace("\\\"", "\"").replace("\\\\", "\\");
+        if (value.indexOf('\\') < 0) {
+            return value;
+        }
+        StringBuilder text = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char current = value.charAt(i);
+            if (current != '\\' || i + 1 >= value.length()) {
+                text.append(current);
+                continue;
+            }
+            char next = value.charAt(++i);
+            switch (next) {
+                case 'n' -> text.append('\n');
+                case 't' -> text.append('\t');
+                case 'r' -> text.append('\r');
+                case 'b' -> text.append('\b');
+                case 'f' -> text.append('\f');
+                case '"' -> text.append('"');
+                case '\'' -> text.append('\'');
+                case '\\' -> text.append('\\');
+                case '/' -> text.append('/');
+                case 'u' -> {
+                    if (i + 4 < value.length()) {
+                        try {
+                            text.append((char) Integer.parseInt(value.substring(i + 1, i + 5), 16));
+                            i += 4;
+                        } catch (NumberFormatException exception) {
+                            text.append("\\u");
+                        }
+                    } else {
+                        text.append("\\u");
+                    }
+                }
+                default -> text.append(next);
+            }
+        }
+        return text.toString();
     }
 
     private static String readText(JarFile jar, JarEntry entry) {

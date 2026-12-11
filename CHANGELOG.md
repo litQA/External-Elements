@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026.x-1.2.1.9-beta
+
+### Changes
+
+- Block and item icons are rendered from the model of the jar instead of painted from a single texture. The renderer
+  follows blockstate or item model to parent model to texture, so stairs, slabs, fences, walls, carpets, torches,
+  cross and crop plants and fully custom JSON models show the silhouette seen in game. Parent models of the game
+  itself are approximated with their real geometry, and the faces are shaded the way the isometric inventory view
+  shades them.
+- A texture that is not found for a model face no longer leaves a hole: the face is skipped and the remaining faces
+  still render, and a model that yields no geometry falls back to the flat texture the previous build used.
+
+### Bugfixes
+
+- Mod names decoded from the jar lost every non-ASCII character, so a localized display name was stored as a run of
+  `\uXXXX` escapes. Names are now decoded as the escaped UTF-16 the mod descriptor uses.
+- Plants with a cross model produced an empty icon, because a plane seen edge on cannot be drawn through an affine
+  transform. The faces are now rasterised per pixel.
+
 ## 2026.x-1.2.0.0-beta
 
 ### Additions

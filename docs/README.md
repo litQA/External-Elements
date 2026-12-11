@@ -32,6 +32,10 @@ Every kind has its own window; the layout is the same in all four.
 - *Import from jar* reads a mod jar and lists the elements it declares. The list is a preview: nothing is written
   until *Import* is pressed, and entries already in the library are not selected. The imported version is the
   generator of the open workspace, so the import needs a workspace.
+- Imported icons are rendered from the model of the jar, so a block shows the shape it has in game: a stair stays a
+  stair, a plant keeps its cross silhouette and a custom JSON model keeps its own geometry. Models that the jar does
+  not ship, such as the parent models of the game, are rebuilt from their known geometry; a block without usable
+  model data falls back to its flat texture, and an item falls back to its item sprite.
 
 The library is written when an element is saved, imported or deleted, and the elements become visible to every
 workspace of the installation immediately.
