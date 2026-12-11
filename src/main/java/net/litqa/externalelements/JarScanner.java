@@ -1,0 +1,363 @@
+package net.litqa.externalelements;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Reads the descriptors and assets of a mod jar and lists the elements it declares.
+ *
+ * <p>The scan is a heuristic: it looks at the standard asset and data paths of the four supported kinds and does not
+ * try to understand the code of the mod. Every candidate is a guess the user confirms before it reaches the library,
+ * so a missed or extra entry costs nothing but a click.
+ */
+public final class JarScanner {
+
+    private static final Logger LOG = LogManager.getLogger("External Elements");
+    private static final long MAX_ENTRY_BYTES = 4L * 1024 * 1024;
+
+    private static final Pattern TOML_MODID = Pattern.compile("(?m)^\\s*modId\\s*=\\s*\"([^\"]+)\"");
+    private static final Pattern TOML_DISPLAY = Pattern.compile("(?m)^\\s*displayName\\s*=\\s*\"([^\"]+)\"");
+    private static final Pattern JSON_MODID = Pattern.compile("\"id\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern JSON_NAME = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern JSON_PAIR = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern BLOCKSTATE = Pattern.compile("^assets/([^/]+)/blockstates/(.+)\\.json$");
+    private static final Pattern ITEM_MODEL = Pattern.compile("^assets/([^/]+)/models/item/(.+)\\.json$");
+    private static final Pattern ITEM_TEXTURE = Pattern.compile("^assets/([^/]+)/textures/item/(.+)\\.png$");
+    private static final Pattern BLOCK_TEXTURE = Pattern.compile("^assets/([^/]+)/textures/block/(.+)\\.png$");
+    private static final Pattern ENCHANTMENT = Pattern.compile("^data/([^/]+)/(?:enchantments?)/(.+)\\.json$");
+    private static final Pattern BIOME = Pattern.compile("^data/([^/]+)/worldgen/biome/(.+)\\.json$");
+
+    private JarScanner() {
+    }
+
+    /**
+     * One element found in the jar.
+     *
+     * @param englishName the English name from the language file, may be empty when the jar has none
+     * @param icon        base64 icon taken from the texture of the jar, null when there is none
+     */
+    public record Candidate(EntryType type, String registryName, String englishName, String icon) {
+    }
+
+    /**
+     * @param modName    human readable mod name, falls back to the jar file name
+     * @param candidates candidates ordered by kind
+     */
+    public record Result(String modId, String modName, List<Candidate> candidates) {
+    }
+
+    public static Result scan(File jar, Consumer<String> log) throws IOException {
+        log.accept("Reading " + jar.getName());
+        try (JarFile file = new JarFile(jar)) {
+            Map<String, JarEntry> entries = new LinkedHashMap<>();
+            file.stream().filter(entry -> !entry.isDirectory()).forEach(entry -> entries.put(entry.getName(), entry));
+
+            String modId = readModId(file, entries);
+            String modName = readModName(file, entries);
+            if (modId == null) {
+                modId = fallbackNamespace(entries, jar);
+                log.accept("No mod descriptor found, using the namespace " + modId + " guessed from the jar");
+            } else {
+                log.accept("modId = " + modId);
+            }
+            if (modName == null || modName.isBlank()) {
+                modName = jar.getName().replaceFirst("(?i)\\.jar$", "");
+            }
+            log.accept("Mod name = " + modName);
+
+            Map<String, String> lang = readLanguage(file, entries, modId);
+            log.accept(lang.isEmpty()
+                    ? "No en_us.json found, names stay empty"
+                    : "Read en_us.json: " + lang.size() + " keys");
+
+            Map<EntryType, TreeSet<String>> paths = collectPaths(entries, modId);
+            List<Candidate> candidates = new ArrayList<>();
+            for (EntryType type : EntryType.values()) {
+                TreeSet<String> found = paths.getOrDefault(type, new TreeSet<>());
+                List<Candidate> list = new ArrayList<>();
+                for (String path : found) {
+                    Candidate candidate = new Candidate(type, modId + ":" + path, englishName(lang, type, modId, path),
+                            readIcon(file, entries, type, modId, path));
+                    list.add(candidate);
+                    candidates.add(candidate);
+                }
+                log.accept("Found " + type.key() + ": " + list.size());
+            }
+            log.accept("Done: " + candidates.size() + " element(s)");
+            return new Result(modId, modName, candidates);
+        }
+    }
+
+    private static Map<EntryType, TreeSet<String>> collectPaths(Map<String, JarEntry> entries, String modId) {
+        Map<EntryType, TreeSet<String>> paths = new EnumMap<>(EntryType.class);
+        for (EntryType type : EntryType.values()) {
+            paths.put(type, new TreeSet<>());
+        }
+        for (String name : entries.keySet()) {
+            Matcher matcher = BLOCKSTATE.matcher(name);
+            if (matcher.matches() && matcher.group(1).equals(modId)) {
+                paths.get(EntryType.BLOCK).add(matcher.group(2));
+                continue;
+            }
+            matcher = ITEM_MODEL.matcher(name);
+            if (matcher.matches() && matcher.group(1).equals(modId)) {
+                paths.get(EntryType.ITEM).add(matcher.group(2));
+                continue;
+            }
+            matcher = ITEM_TEXTURE.matcher(name);
+            if (matcher.matches() && matcher.group(1).equals(modId)) {
+                paths.get(EntryType.ITEM).add(matcher.group(2));
+                continue;
+            }
+            matcher = ENCHANTMENT.matcher(name);
+            if (matcher.matches() && matcher.group(1).equals(modId)) {
+                paths.get(EntryType.ENCHANTMENT).add(matcher.group(2));
+                continue;
+            }
+            matcher = BIOME.matcher(name);
+            if (matcher.matches() && matcher.group(1).equals(modId)) {
+                paths.get(EntryType.BIOME).add(matcher.group(2));
+            }
+        }
+        // A block texture without a blockstate still refers to a block of this mod, but such a block is usually
+        // decorative or unused, so blocks stay limited to the ones the mod actually registers a state for.
+        return paths;
+    }
+
+    /**
+     * Looks the English name up in the language file.
+     *
+     * <p>Block items share the name of their block, so an item without its own key falls back to the block key.
+     */
+    private static String englishName(Map<String, String> lang, EntryType type, String modId, String path) {
+        for (String prefix : prefixes(type)) {
+            String name = lang.get(prefix + modId + "." + path);
+            if (name != null && !name.isBlank()) {
+                return name;
+            }
+        }
+        return "";
+    }
+
+    private static List<String> prefixes(EntryType type) {
+        return switch (type) {
+            case BLOCK -> List.of("block.", "item.");
+            case ITEM -> List.of("item.", "block.");
+            case ENCHANTMENT -> List.of("enchantment.");
+            case BIOME -> List.of("biome.");
+        };
+    }
+
+    private static String readIcon(JarFile jar, Map<String, JarEntry> entries, EntryType type, String modId,
+                                   String path) {
+        for (String texture : resolveTextures(jar, entries, type, modId, path)) {
+            JarEntry entry = entries.get(texture);
+            if (entry == null) {
+                continue;
+            }
+            try {
+                return ElementIcons.encode(readEntry(jar, entry));
+            } catch (IOException | RuntimeException exception) {
+                LOG.debug("Texture {} of {} could not be turned into an icon", texture, modId, exception);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Follows blockstate -> model -> textures to find the texture files of one element, most specific first.
+     *
+     * <p>Files are not named after the element in most mods, so guessing {@code textures/block/<path>.png} misses more
+     * often than it hits.
+     */
+    private static List<String> resolveTextures(JarFile jar, Map<String, JarEntry> entries, EntryType type,
+                                                String modId, String path) {
+        List<String> models = new ArrayList<>();
+        if (type == EntryType.BLOCK) {
+            String blockstate = readText(jar, entries.get("assets/" + modId + "/blockstates/" + path + ".json"));
+            if (blockstate != null) {
+                Matcher matcher = Pattern.compile("\"model\"\\s*:\\s*\"([^\"]+)\"").matcher(blockstate);
+                while (matcher.find()) {
+                    models.add(matcher.group(1).trim());
+                }
+            }
+            models.add(modId + ":block/" + path);
+        } else {
+            models.add(modId + ":item/" + path);
+        }
+
+        List<String> textures = new ArrayList<>();
+        List<String> visited = new ArrayList<>();
+        for (int i = 0; i < models.size() && i < 12; i++) {
+            String model = models.get(i);
+            String key = stripNamespace(model, modId);
+            if (!visited.add(key)) {
+                continue;
+            }
+            String json = readText(jar, entries.get("assets/" + modId + "/models/" + key + ".json"));
+            if (json == null) {
+                continue;
+            }
+            Matcher parent = Pattern.compile("\"parent\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+            if (parent.find()) {
+                String parentKey = stripNamespace(parent.group(1), modId);
+                if (!parentKey.startsWith("item/generated") && !parentKey.startsWith("block/cube")
+                        && !visited.contains(parentKey)) {
+                    models.add(modId + ":" + parentKey);
+                }
+            }
+            Matcher texturesInModel = Pattern.compile("\"([a-z0-9_.-]+)\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+            while (texturesInModel.find()) {
+                String value = texturesInModel.group(2).trim();
+                String textureKey = stripNamespace(value, modId);
+                if (textureKey.startsWith("item/") || textureKey.startsWith("block/")) {
+                    textures.add("assets/" + modId + "/textures/" + textureKey + ".png");
+                }
+            }
+        }
+        // A block item usually points at the block texture under textures/block, so fall back to it after the
+        // item textures did not exist.
+        if (type == EntryType.ITEM) {
+            textures.add("assets/" + modId + "/textures/item/" + path + ".png");
+            textures.add("assets/" + modId + "/textures/block/" + path + ".png");
+        } else {
+            textures.add("assets/" + modId + "/textures/block/" + path + ".png");
+            textures.add("assets/" + modId + "/textures/block/" + path + "_top.png");
+        }
+        return textures;
+    }
+
+    private static String stripNamespace(String value, String modId) {
+        int colon = value.indexOf(':');
+        if (colon < 0) {
+            return value;
+        }
+        String namespace = value.substring(0, colon);
+        return namespace.equals(modId) || namespace.equals("minecraft") ? value.substring(colon + 1) : value;
+    }
+
+    private static String readModId(JarFile jar, Map<String, JarEntry> entries) {
+        for (String name : List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
+            String text = readText(jar, entries.get(name));
+            if (text != null) {
+                Matcher matcher = TOML_MODID.matcher(text);
+                if (matcher.find()) {
+                    return matcher.group(1).trim();
+                }
+            }
+        }
+        String fabric = readText(jar, entries.get("fabric.mod.json"));
+        if (fabric != null) {
+            Matcher matcher = JSON_MODID.matcher(fabric);
+            if (matcher.find()) {
+                return matcher.group(1).trim();
+            }
+        }
+        return null;
+    }
+
+    private static String readModName(JarFile jar, Map<String, JarEntry> entries) {
+        for (String name : List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
+            String text = readText(jar, entries.get(name));
+            if (text != null) {
+                Matcher matcher = TOML_DISPLAY.matcher(text);
+                if (matcher.find()) {
+                    return matcher.group(1).trim();
+                }
+            }
+        }
+        String fabric = readText(jar, entries.get("fabric.mod.json"));
+        if (fabric != null) {
+            Matcher matcher = JSON_NAME.matcher(fabric);
+            if (matcher.find()) {
+                return matcher.group(1).trim();
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, String> readLanguage(JarFile jar, Map<String, JarEntry> entries, String modId) {
+        for (String name : List.of("assets/" + modId + "/lang/en_us.json", "assets/" + modId + "/lang/en_US.json")) {
+            String text = readText(jar, entries.get(name));
+            if (text == null) {
+                continue;
+            }
+            Map<String, String> lang = new HashMap<>();
+            Matcher matcher = JSON_PAIR.matcher(text);
+            while (matcher.find()) {
+                lang.put(matcher.group(1), unescape(matcher.group(2)));
+            }
+            return lang;
+        }
+        return Map.of();
+    }
+
+    /**
+     * Guesses the namespace from the assets of the jar when the descriptor is missing or unreadable.
+     */
+    private static String fallbackNamespace(Map<String, JarEntry> entries, File jar) {
+        for (String name : entries.keySet()) {
+            Matcher matcher = BLOCKSTATE.matcher(name);
+            if (matcher.matches()) {
+                return matcher.group(1);
+            }
+            matcher = ITEM_TEXTURE.matcher(name);
+            if (matcher.matches()) {
+                return matcher.group(1);
+            }
+        }
+        String fileName = jar.getName().toLowerCase(Locale.ROOT).replaceFirst("\\.jar$", "");
+        int dash = fileName.indexOf('-');
+        return dash > 0 ? fileName.substring(0, dash) : fileName;
+    }
+
+    private static String unescape(String value) {
+        return value.replace("\\\"", "\"").replace("\\\\", "\\");
+    }
+
+    private static String readText(JarFile jar, JarEntry entry) {
+        if (entry == null || entry.getSize() > MAX_ENTRY_BYTES) {
+            return null;
+        }
+        try {
+            return new String(readEntry(jar, entry), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            LOG.debug("Could not read {}", entry.getName(), exception);
+            return null;
+        }
+    }
+
+    private static byte[] readEntry(JarFile jar, JarEntry entry) throws IOException {
+        try (InputStream input = jar.getInputStream(entry)) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) > 0) {
+                output.write(buffer, 0, read);
+                if (output.size() > MAX_ENTRY_BYTES) {
+                    throw new IOException("Entry too large: " + entry.getName());
+                }
+            }
+            return output.toByteArray();
+        }
+    }
+}

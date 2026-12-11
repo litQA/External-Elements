@@ -169,7 +169,21 @@ public final class ElementIcons {
      * @throws IOException when the file is not a readable image
      */
     public static String encode(File file) throws IOException {
-        BufferedImage source = read(file);
+        return encode(read(file));
+    }
+
+    /**
+     * Same as {@link #encode(File)} for image bytes that are not a file, such as a texture read from a mod jar.
+     */
+    public static String encode(byte[] bytes) throws IOException {
+        BufferedImage source = ImageIO.read(new ByteArrayInputStream(bytes));
+        if (source == null) {
+            throw new IOException("Unsupported image format");
+        }
+        return encode(source);
+    }
+
+    public static String encode(BufferedImage source) throws IOException {
         int width = source.getWidth();
         int height = source.getHeight();
         if (width <= 0 || height <= 0) {

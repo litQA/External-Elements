@@ -1,5 +1,6 @@
 package net.litqa.externalelements.ui;
 
+import com.formdev.flatlaf.util.SystemFileChooser;
 import net.litqa.externalelements.ElementIcons;
 import net.litqa.externalelements.EntryType;
 import net.litqa.externalelements.ExternalEntry;
@@ -13,54 +14,69 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
-import javax.swing.ListCellRenderer;
-import javax.swing.ListSelectionModel;
+import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Management window for one element kind: a list of known elements on the left, the properties of the selected
+ * Management window for one element kind: a tile grid of known elements on the left, the properties of the selected
  * element on the right.
  */
 public final class LibraryDialog extends MCreatorDialog {
 
     private static final Logger LOG = LogManager.getLogger("External Elements");
     private static final Map<String, LibraryDialog> OPEN_DIALOGS = new HashMap<>();
+    private static final int TILE_GAP = 8;
+    private static final int TILE_MIN_WIDTH = 140;
+    private static final int MAX_COLUMNS = 3;
 
     private final EntryType type;
     private final MCreator mcreator;
-    private final DefaultListModel<Row> model = new DefaultListModel<>();
-    private final JList<Row> elementList = new JList<>(model);
+    private final JTextField searchField = new JTextField(14);
+    private final JPanel tilePanel = new JPanel();
+    private final JPanel tileHolder = new JPanel(new BorderLayout());
+    private final JScrollPane tileScroll = new JScrollPane(tileHolder);
+    private final JLabel emptyLabel = new JLabel(L10N.t("plugin.external_elements.search.empty"));
+    private final List<Tile> tiles = new ArrayList<>();
     private final JTextField displayNameField = new JTextField(22);
     private final JTextField registryNameField = new JTextField(22);
     private final JLabel registryNameHint = new JLabel(" ");
@@ -68,16 +84,17 @@ public final class LibraryDialog extends MCreatorDialog {
     private final JButton resetIconButton = new JButton(L10N.t("plugin.external_elements.button.defaultIcon"));
     private final JButton saveButton = new JButton(L10N.t("plugin.external_elements.button.save"));
     private final JButton deleteButton = new JButton(L10N.t("plugin.external_elements.button.delete"));
+    private final JButton importButton = new JButton(L10N.t("plugin.external_elements.button.importJar"));
     private final JButton advancedToggle = new JButton();
     private final VersionTableModel versionModel = new VersionTableModel();
     private final JTable versionTable = new JTable(versionModel);
     private final JPanel advancedPanel = new JPanel(new BorderLayout(0, 6));
     private final JLabel statusLabel = new JLabel(" ");
 
+    private Tile selectedTile;
     private String editingId;
     private String originalRegistryName = "";
     private String icon;
-    private boolean updating;
 
     public static void open(MCreator mcreator, EntryType type) {
         String key = System.identityHashCode(mcreator) + "|" + type.key();
@@ -108,7 +125,7 @@ public final class LibraryDialog extends MCreatorDialog {
         content.add(createListPane(), BorderLayout.CENTER);
         content.add(statusLabel, BorderLayout.SOUTH);
 
-        setSize(960, 580);
+        setSize(1040, 640);
         setLocationRelativeTo(mcreator);
 
         registryNameField.getDocument().addDocumentListener(new DocumentListener() {
@@ -129,43 +146,104 @@ public final class LibraryDialog extends MCreatorDialog {
         });
 
         Library.get().reload();
-        updating = true;
-        reloadList(null);
-        updating = false;
         startNewEntry();
-        elementList.setSelectedIndex(0);
+        rebuildTiles(null);
     }
 
     private JComponent createListPane() {
-        elementList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        elementList.setCellRenderer(new RowRenderer());
-        elementList.setFixedCellHeight(38);
-        // A non-null tooltip text on the list makes Swing ask the renderer for per-row tooltips
-        elementList.setToolTipText("");
-        elementList.addListSelectionListener(event -> {
-            if (event.getValueIsAdjusting() || updating) {
-                return;
+        searchField.setToolTipText(L10N.t("plugin.external_elements.search.hint"));
+        searchField.putClientProperty("JTextField.placeholderText",
+                L10N.t("plugin.external_elements.search.hint"));
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent event) {
+                rebuildTiles(selectedTile == null || selectedTile.entry == null ? null : selectedTile.entry.id());
             }
-            Row row = elementList.getSelectedValue();
-            if (row == null) {
-                return;
+
+            @Override
+            public void removeUpdate(DocumentEvent event) {
+                rebuildTiles(selectedTile == null || selectedTile.entry == null ? null : selectedTile.entry.id());
             }
-            if (row.isSentinel()) {
-                startNewEntry();
-            } else {
-                editEntry(row.entry());
+
+            @Override
+            public void changedUpdate(DocumentEvent event) {
+                rebuildTiles(selectedTile == null || selectedTile.entry == null ? null : selectedTile.entry.id());
             }
         });
 
-        JScrollPane scrollPane = new JScrollPane(elementList);
-        scrollPane.setBorder(BorderFactory.createTitledBorder(L10N.t("plugin.external_elements.label.elements")));
+        JButton clearSearch = new JButton("\u2715");
+        clearSearch.setFocusable(false);
+        clearSearch.setMargin(new Insets(2, 6, 2, 6));
+        clearSearch.setToolTipText(L10N.t("plugin.external_elements.search.clear"));
+        clearSearch.addActionListener(event -> searchField.setText(""));
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollPane, createEditorPane());
+        JPanel searchRow = new JPanel(new BorderLayout(4, 0));
+        searchRow.setOpaque(false);
+        searchRow.add(searchField, BorderLayout.CENTER);
+        searchRow.add(clearSearch, BorderLayout.EAST);
+
+        tilePanel.setLayout(new GridLayout(0, MAX_COLUMNS, TILE_GAP, TILE_GAP));
+        tilePanel.setOpaque(false);
+
+        JPanel gridHolder = new JPanel(new BorderLayout(0, TILE_GAP));
+        gridHolder.setOpaque(false);
+        gridHolder.add(tilePanel, BorderLayout.NORTH);
+
+        emptyLabel.setForeground(new Color(140, 140, 140));
+        emptyLabel.setBorder(new EmptyBorder(12, 4, 4, 4));
+        emptyLabel.setVisible(false);
+        gridHolder.add(emptyLabel, BorderLayout.CENTER);
+
+        tileHolder.setOpaque(false);
+        tileHolder.add(gridHolder, BorderLayout.NORTH);
+
+        tileScroll.setBorder(BorderFactory.createTitledBorder(L10N.t("plugin.external_elements.label.elements")));
+        tileScroll.getVerticalScrollBar().setUnitIncrement(16);
+        tileScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent event) {
+                updateColumns();
+            }
+        });
+
+        JPanel left = new JPanel(new BorderLayout(0, 6));
+        left.setOpaque(false);
+
+        JPanel top = new JPanel(new BorderLayout(0, 4));
+        top.setOpaque(false);
+        top.add(searchRow, BorderLayout.NORTH);
+
+        importButton.setFocusable(false);
+        importButton.setToolTipText(L10N.t("plugin.external_elements.import.hint"));
+        importButton.setEnabled(currentGeneratorName() != null);
+        importButton.addActionListener(event -> importFromJar());
+        JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        actionRow.setOpaque(false);
+        actionRow.add(importButton);
+        top.add(actionRow, BorderLayout.SOUTH);
+
+        left.add(top, BorderLayout.NORTH);
+        left.add(tileScroll, BorderLayout.CENTER);
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, createEditorPane());
         splitPane.setResizeWeight(0.66);
         splitPane.setDividerLocation(0.66);
         splitPane.setContinuousLayout(true);
         splitPane.setBorder(null);
         return splitPane;
+    }
+
+    private void updateColumns() {
+        int available = tileScroll.getViewport().getWidth();
+        if (available <= 0) {
+            return;
+        }
+        int columns = Math.max(2, Math.min(MAX_COLUMNS, available / TILE_MIN_WIDTH));
+        if (tilePanel.getComponentCount() > 0 && ((GridLayout) tilePanel.getLayout()).getColumns() == columns) {
+            return;
+        }
+        ((GridLayout) tilePanel.getLayout()).setColumns(columns);
+        tilePanel.revalidate();
     }
 
     private JComponent createEditorPane() {
@@ -300,6 +378,7 @@ public final class LibraryDialog extends MCreatorDialog {
         buttons.add(addCurrent);
         buttons.add(removeRow);
 
+        advancedPanel.setOpaque(false);
         advancedPanel.add(scroll, BorderLayout.CENTER);
         advancedPanel.add(buttons, BorderLayout.SOUTH);
         return advancedPanel;
@@ -345,23 +424,69 @@ public final class LibraryDialog extends MCreatorDialog {
         editor.add(component, gbc);
     }
 
-    private void reloadList(String selectId) {
-        model.clear();
-        model.addElement(Row.sentinel());
+    /**
+     * Rebuilds the tile grid, keeping the first tile as the "add new element" action.
+     */
+    private void rebuildTiles(String selectId) {
+        String query = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+        tiles.clear();
+        tilePanel.removeAll();
+
+        Tile addTile = new Tile(null);
+        tiles.add(addTile);
+        tilePanel.add(addTile);
+
+        int matches = 0;
         for (ExternalEntry entry : Library.get().entries(type)) {
-            model.addElement(Row.of(entry));
+            if (!matches(entry, query)) {
+                continue;
+            }
+            Tile tile = new Tile(entry);
+            tiles.add(tile);
+            tilePanel.add(tile);
+            matches++;
         }
-        int selection = 0;
+
+        emptyLabel.setVisible(matches == 0 && !query.isEmpty());
+
+        Tile target = addTile;
         if (selectId != null) {
-            for (int i = 0; i < model.size(); i++) {
-                Row row = model.get(i);
-                if (!row.isSentinel() && row.entry().id().equals(selectId)) {
-                    selection = i;
+            for (Tile tile : tiles) {
+                if (tile.entry != null && tile.entry.id().equals(selectId)) {
+                    target = tile;
                     break;
                 }
             }
         }
-        elementList.setSelectedIndex(selection);
+        selectTile(target);
+        updateColumns();
+        tilePanel.revalidate();
+        tilePanel.repaint();
+    }
+
+    private static boolean matches(ExternalEntry entry, String query) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        return entry.displayName().toLowerCase(Locale.ROOT).contains(query)
+                || entry.registryName().toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    private void selectTile(Tile tile) {
+        if (tile == null) {
+            return;
+        }
+        if (selectedTile != null) {
+            selectedTile.setSelected(false);
+        }
+        selectedTile = tile;
+        tile.setSelected(true);
+        tile.requestFocusInWindow();
+        if (tile.entry == null) {
+            startNewEntry();
+        } else {
+            editEntry(tile.entry);
+        }
     }
 
     private void startNewEntry() {
@@ -419,6 +544,41 @@ public final class LibraryDialog extends MCreatorDialog {
         }
     }
 
+    private void importFromJar() {
+        String generatorName = currentGeneratorName();
+        if (generatorName == null) {
+            setStatus(L10N.t("plugin.external_elements.error.importNeedsWorkspace"), true);
+            return;
+        }
+        File jar = chooseJar();
+        if (jar == null) {
+            return;
+        }
+        String keepId = selectedTile == null || selectedTile.entry == null ? null : selectedTile.entry.id();
+        JarImportDialog.open(this, type, generatorName, jar, () -> rebuildTiles(keepId));
+        setStatus(L10N.t("plugin.external_elements.status.imported"), false);
+    }
+
+    private File chooseJar() {
+        SystemFileChooser.FileNameExtensionFilter filter = new SystemFileChooser.FileNameExtensionFilter(
+                L10N.t("plugin.external_elements.import.filter"), "jar");
+        try {
+            SystemFileChooser chooser = new SystemFileChooser();
+            chooser.setDialogType(SystemFileChooser.OPEN_DIALOG);
+            chooser.setDialogTitle(L10N.t("plugin.external_elements.import.chooseFile"));
+            chooser.setAcceptAllFileFilterUsed(false);
+            chooser.setFileFilter(filter);
+            return chooser.showOpenDialog(this) == SystemFileChooser.APPROVE_OPTION ? chooser.getSelectedFile() : null;
+        } catch (LinkageError | RuntimeException exception) {
+            LOG.warn("Native file dialog unavailable, using the Swing dialog", exception);
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle(L10N.t("plugin.external_elements.import.chooseFile"));
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setFileFilter(new FileNameExtensionFilter(L10N.t("plugin.external_elements.import.filter"), "jar"));
+        return chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION ? chooser.getSelectedFile() : null;
+    }
+
     private void saveEntry() {
         String displayName = displayNameField.getText().trim();
         String registryName = ExternalEntry.normalizeRegistryName(registryNameField.getText());
@@ -473,9 +633,7 @@ public final class LibraryDialog extends MCreatorDialog {
         editingId = id;
         originalRegistryName = registryName;
         deleteButton.setEnabled(true);
-        updating = true;
-        reloadList(id);
-        updating = false;
+        rebuildTiles(id);
         refreshRegistryNameHint();
         setStatus(L10N.t("plugin.external_elements.status.saved"), false);
     }
@@ -532,11 +690,8 @@ public final class LibraryDialog extends MCreatorDialog {
         }
         Injection.refresh();
         editingId = null;
-        updating = true;
-        reloadList(null);
-        updating = false;
-        elementList.setSelectedIndex(0);
         startNewEntry();
+        rebuildTiles(null);
         setStatus(L10N.t("plugin.external_elements.status.deleted"), false);
     }
 
@@ -546,55 +701,123 @@ public final class LibraryDialog extends MCreatorDialog {
     }
 
     /**
-     * One line of the element list; the first line is always the "add new element" action.
+     * One tile of the element grid; a tile without an entry is the "add new element" action.
      */
-    private record Row(ExternalEntry entry) {
+    private final class Tile extends JPanel {
 
-        static Row sentinel() {
-            return new Row(null);
+        private final ExternalEntry entry;
+        private final JLabel nameLabel = new JLabel();
+        private boolean selected;
+
+        private Tile(ExternalEntry entry) {
+            this.entry = entry;
+            setLayout(new BorderLayout(6, 2));
+            setOpaque(false);
+            setFocusable(true);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+            if (entry == null) {
+                nameLabel.setText("\uff0b " + L10N.t("plugin.external_elements.list.newEntry"));
+                nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
+                nameLabel.setHorizontalAlignment(JLabel.CENTER);
+                nameLabel.setToolTipText(null);
+                add(nameLabel, BorderLayout.CENTER);
+            } else {
+                JLabel iconLabel = new JLabel(ElementIcons.forEntry(entry));
+                iconLabel.setPreferredSize(new Dimension(32, 32));
+                add(iconLabel, BorderLayout.WEST);
+
+                nameLabel.setText(abbreviate(entry.displayName(), 18));
+                nameLabel.setFont(nameLabel.getFont().deriveFont(Font.PLAIN));
+                add(nameLabel, BorderLayout.CENTER);
+                setToolTipText(entry.registryName());
+            }
+
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent event) {
+                    selectTile(Tile.this);
+                }
+
+                @Override
+                public void mouseEntered(MouseEvent event) {
+                    setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                    if (!selected) {
+                        setBorder(tileBorder(hoverColor()));
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent event) {
+                    if (!selected) {
+                        setBorder(tileBorder(idleColor()));
+                    }
+                }
+            };
+            addMouseListener(mouse);
+            nameLabel.addMouseListener(mouse);
+
+            addKeyListener(new KeyAdapter() {
+                @Override
+                public void keyPressed(KeyEvent event) {
+                    if (event.getKeyCode() == KeyEvent.VK_ENTER) {
+                        selectTile(Tile.this);
+                    }
+                }
+            });
+            addFocusListener(new FocusAdapter() {
+                @Override
+                public void focusGained(FocusEvent event) {
+                    if (!selected) {
+                        setBorder(tileBorder(hoverColor()));
+                    }
+                }
+
+                @Override
+                public void focusLost(FocusEvent event) {
+                    if (!selected) {
+                        setBorder(tileBorder(idleColor()));
+                    }
+                }
+            });
+
+            setBorder(tileBorder(idleColor()));
+            setPreferredSize(new Dimension(TILE_MIN_WIDTH, 52));
         }
 
-        static Row of(ExternalEntry entry) {
-            return new Row(entry);
-        }
-
-        boolean isSentinel() {
-            return entry == null;
+        private void setSelected(boolean value) {
+            selected = value;
+            setBorder(tileBorder(value ? accentColor() : idleColor()));
+            setOpaque(value);
+            repaint();
         }
     }
 
-    private final class RowRenderer extends JLabel implements ListCellRenderer<Row> {
-
-        private RowRenderer() {
-            setOpaque(true);
-            setBorder(new EmptyBorder(4, 8, 4, 8));
+    private static String abbreviate(String text, int max) {
+        if (text == null) {
+            return "";
         }
+        return text.length() <= max ? text : text.substring(0, max - 1) + "\u2026";
+    }
 
-        @Override
-        public Component getListCellRendererComponent(JList<? extends Row> list, Row value, int index,
-                                                      boolean isSelected, boolean cellHasFocus) {
-            setOpaque(true);
-            setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
-            setForeground(isSelected ? list.getSelectionForeground() : list.getForeground());
-            if (value == null) {
-                setText("");
-                setIcon(null);
-                setToolTipText(null);
-                return this;
-            }
-            if (value.isSentinel()) {
-                setText(L10N.t("plugin.external_elements.list.newEntry"));
-                setIcon(null);
-                setFont(getFont().deriveFont(Font.BOLD));
-                setToolTipText(null);
-            } else {
-                setText(value.entry().displayName());
-                setIcon(ElementIcons.forEntry(value.entry()));
-                setFont(getFont().deriveFont(Font.PLAIN));
-                setToolTipText(value.entry().registryName());
-            }
-            return this;
-        }
+    private static Color idleColor() {
+        Color base = UIManager.getColor("Component.borderColor");
+        return base == null ? new Color(120, 120, 120) : base;
+    }
+
+    private static Color hoverColor() {
+        Color base = UIManager.getColor("Component.focusColor");
+        return base == null ? new Color(90, 140, 220) : base;
+    }
+
+    private static Color accentColor() {
+        Color base = UIManager.getColor("Component.accentColor");
+        return base == null ? new Color(60, 120, 210) : base;
+    }
+
+    private static javax.swing.border.Border tileBorder(Color color) {
+        return BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(color),
+                new EmptyBorder(7, 8, 7, 8));
     }
 
     /**

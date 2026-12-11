@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026.x-1.2.0.0-beta
+
+### Additions
+
+- The element list is drawn as tiles: icon, display name truncated to two lines, the registry name as tooltip. The
+  grid reflows between two and three columns with the window width.
+- A search field above the tiles filters by display name and registry name, case insensitively. The tile that adds a
+  new element is never filtered, and an empty result shows a hint instead of a blank list.
+- *Import from jar* lists the blocks, items, enchantments and biomes of a mod jar in a preview window. The scan reads
+  the mod descriptor for the mod id and name, the English language file for the names, the blockstates and item
+  models for the registry names, and follows blockstate to model to texture for the icons, so assets that are not
+  named after the element are found as well. Nothing is written until *Import*: entries that already exist are
+  listed but not selected, and a previewed entry can be created, updated or given an extra version row.
 ## 2026.x-1.0.1.26-beta
 
 ### Bugfixes

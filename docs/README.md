@@ -19,6 +19,23 @@ The plugin reads the MCreator API at build time only; it is not bundled.
 2. Copy `external_elements-2026.x.zip` into the `plugins` directory of the MCreator installation.
 3. Start MCreator; the *External Elements* menu appears in the main menu bar.
 
+## Using the library
+
+Every kind has its own window; the layout is the same in all four.
+
+- The left column shows the elements as tiles. The first tile always adds a new element, the search field above the
+  tiles filters by display name and registry name, and the tiles reflow between two and three columns as the window
+  is resized. Hovering a tile shows its registry name.
+- The right column holds the settings of the selected element: display name, registry name, icon and, when the
+  registry name differs between loader versions, one row per generator. *Default* restores the built-in icon of the
+  kind; *Upload file* takes a PNG and stores it centre-cropped to a square 32×32 image inside the library.
+- *Import from jar* reads a mod jar and lists the elements it declares. The list is a preview: nothing is written
+  until *Import* is pressed, and entries already in the library are not selected. The imported version is the
+  generator of the open workspace, so the import needs a workspace.
+
+The library is written when an element is saved, imported or deleted, and the elements become visible to every
+workspace of the installation immediately.
+
 ## Building
 
 The MCreator API is not part of this repository, so the build needs a path to an installation:
